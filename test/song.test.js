@@ -1,6 +1,7 @@
 // node test/song.test.js
 // Lifts the beat and song makers out of index.html and checks that every song
-// they can make is a song: the right parts, real chords, strums that fit the bar.
+// they can make is a song: the right parts, chords that stay a while and fit the
+// key, and a band whose notes land inside the bar.
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -13,19 +14,22 @@ const { STYLES, KEYS, PITCHES, makeSong, makeChord } =
 
 const pc = m => ((m % 12) + 12) % 12;
 
-// the chords a guitarist would expect, by name
+// the keys' hands, by name: close together, nothing growling at the bottom,
+// and from one chord to the next the shared notes stay where they are
 const expect = {
-  G: [43, 47, 50, 55, 59, 67], C: [48, 52, 55, 60, 64], D: [50, 57, 62, 66], A: [45, 52, 57, 61, 64],
-  E: [40, 47, 52, 56, 59, 64], Am: [45, 52, 57, 60, 64], Em: [40, 47, 52, 55, 59, 64], F: [41, 48, 53, 57, 60, 65],
-  Bm: [47, 54, 59, 62, 66], B7: [47, 51, 57, 59, 66], "F♯m": [42, 49, 54, 57, 61, 66],
+  Gmaj7: [55, 59, 62, 66], Cmaj7: [55, 59, 60, 64], Em7: [55, 59, 62, 64], Am7: [55, 57, 60, 64],
+  Dsus4: [55, 57, 62, 67], Amaj7: [57, 61, 64, 68], G: [55, 59, 62, 67], Dm7: [57, 60, 62, 65], D7: [57, 60, 62, 66],
 };
 for (const [name, notes] of Object.entries(expect)) {
-  const kind = name.endsWith("m") ? "m" : name.endsWith("7") ? "7" : "";
-  const chord = makeChord(PITCHES.indexOf(name.slice(0, name.length - kind.length)), kind);
-  assert.deepStrictEqual(chord.notes, notes, name + " is fingered wrong: " + chord.notes);
+  const [, letter, kind] = name.match(/^([A-G][♯♭]?)(.*)$/);
+  const chord = makeChord(PITCHES.indexOf(letter), kind);
+  assert.deepStrictEqual(chord.notes, notes, name + " is voiced wrong: " + chord.notes);
 }
 
-let songs = 0, shortest = Infinity, longest = 0;
+// the notes a song in a key may use: the major scale, or the minor one with either sixth
+const IN_KEY = { major: [0, 2, 4, 5, 7, 9, 11], minor: [0, 2, 3, 5, 7, 8, 9, 10] };
+
+let songs = 0, shortest = Infinity, longest = 0, most = 0, changesIn = 0, parts = 0;
 const seen = new Set();
 for (let seed = 1; seed <= 400; seed++) {
   for (const key of KEYS) {
@@ -44,8 +48,18 @@ for (let seed = 1; seed <= 400; seed++) {
     song.sections.forEach(sec => {
       if (sec.kind !== "intro" && sec.kind !== "end") assert.strictEqual(sec.chords.length, 8, where);
     });
-    const names = kind => song.sections.find(s => s.kind === kind).chords.map(c => c.name).join(" ");
-    assert.notStrictEqual(names("verse"), names("chorus"), where + ": the chorus is the verse again");
+    const part = kind => song.sections.find(s => s.kind === kind);
+    const names = kind => part(kind).chords.map(c => c.name).join(" ");
+    const opens = ["verse", "chorus", "bridge"].map(kind => part(kind).chords[0].name);
+    assert.strictEqual(new Set(opens).size, 3, where + ": two parts open on the same chord: " + opens);
+
+    // chords stay a while: at most three changes in a part, and never a bar each for long
+    song.sections.forEach(sec => {
+      const changes = sec.chords.filter((c, i) => i && c !== sec.chords[i - 1]).length;
+      assert(changes <= 3, where + ": " + sec.label + " changes chord " + changes + " times");
+      most = Math.max(most, changes);
+      changesIn += changes; parts++;
+    });
     seen.add(names("verse") + " | " + names("chorus") + " | " + names("bridge"));
 
     // the bars line up with the parts
@@ -62,20 +76,25 @@ for (let seed = 1; seed <= 400; seed++) {
     // it starts and ends at home
     const home = song.bars[song.bars.length - 1].chord;
     assert.strictEqual(home.pc, key.tonic, where + ": doesn't end on the key note");
-    assert.strictEqual(home.kind, key.minor ? "m" : "", where);
+    assert.strictEqual(/^m(?!aj)/.test(home.kind), !!key.minor, where + ": ends on " + home.name);
 
-    // every chord is a real chord a guitar can play
+    // every chord is in the key, and the band has real notes to play for it
     song.bars.forEach(({ chord }) => {
-      assert(chord.notes.length >= 4 && chord.notes.length <= 6, where + ": " + chord.name);
+      assert.strictEqual(chord.notes.length, 4, where + ": " + chord.name);
       assert.strictEqual(pc(chord.root), chord.pc, where + ": " + chord.name + " has the wrong note in the bass");
       assert.strictEqual(pc(chord.fifth), (chord.pc + 7) % 12, where + ": " + chord.name);
-      assert(chord.fifth >= 40, where + ": " + chord.name + "'s other bass note is below the guitar");
+      assert(song.scale.includes(pc(chord.lead)) && chord.root - chord.lead >= 1 && chord.root - chord.lead <= 3, where + ": a bad step up to " + chord.name);
+      [chord.root, chord.fifth, chord.lead].forEach(m => assert(m >= 28 && m <= 45, where + ": " + chord.name + "'s bass is out of range: " + m));
       chord.notes.forEach((m, i) => {
         assert(chord.tones.includes(pc(m)), where + ": " + chord.name + " has a wrong note");
-        assert(m >= 40 && m <= 76, where + ": " + chord.name + " is off the neck");
+        assert(m >= 55 && m <= 79, where + ": " + chord.name + " is out of the keys' range");
         if (i) assert(m > chord.notes[i - 1], where + ": " + chord.name + " is out of order");
       });
-      chord.tones.forEach(t => assert(chord.notes.some(m => pc(m) === t), where + ": " + chord.name + " is missing a note"));
+      assert(chord.notes[1] - chord.notes[0] > 1, where + ": " + chord.name + " growls");
+      chord.tones.forEach(t => {
+        assert(chord.notes.some(m => pc(m) === t), where + ": " + chord.name + " is missing a note");
+        assert(IN_KEY[song.mode].includes((t - key.tonic + 12) % 12), where + ": " + chord.name + " isn't in the key");
+      });
     });
 
     // the scale suggested for soloing has the key note and five notes
@@ -91,19 +110,26 @@ for (let seed = 1; seed <= 400; seed++) {
 }
 assert(seen.size > 150, "only " + seen.size + " different songs");
 
-// every style's strums land inside its bar and start on the one
+// every style's band plays inside its bar, starts on the one, and holds each note a sensible time
 for (const style of STYLES) {
   assert.strictEqual(style.plans.length, 3, style.id);
-  style.strums.forEach((text, i) => {
+  style.comps.forEach((text, i) => {
     const plan = style.plans[i];
     assert.strictEqual(plan.length, style.steps, style.id);
     text.split(" ").forEach(part => {
       const [at, stroke] = part.split(":");
-      assert(+at >= 0 && +at < style.steps, `${style.id}: a strum on step ${at} of ${style.steps}`);
-      assert(/^[badDu123]$/.test(stroke), `${style.id}: what is "${stroke}"?`);
+      assert(+at >= 0 && +at < style.steps, `${style.id}: a note on step ${at} of ${style.steps}`);
+      assert(/^([baw]|[Kk1234]>?)$/.test(stroke), `${style.id}: what is "${stroke}"?`);
     });
-    assert(plan[0], style.id + ": nothing on the one");
+    assert.strictEqual(plan.flat().length, text.split(" ").length, style.id);
+    assert(plan[0].some(s => s.stroke === "b"), style.id + ": no bass on the one");
+    assert(plan.flat().some(s => "Kk1234".includes(s.stroke)), style.id + ": no keys");
+    plan.flat().forEach(s => assert(s.steps >= 1 && s.steps <= style.steps, style.id + ": a note of " + s.steps + " steps"));
+    // the bass never plays two notes at once
+    const bass = plan.flat().filter(s => "baw".includes(s.stroke));
+    assert.strictEqual(bass.reduce((n, s) => n + s.steps, 0), style.steps, style.id + ": the bass's notes don't fill the bar");
   });
 }
 
-console.log(`ok: ${songs} songs (${seen.size} different), ${shortest} to ${longest} bars`);
+console.log(`ok: ${songs} songs (${seen.size} different), ${shortest} to ${longest} bars, `
+  + `${(changesIn / parts).toFixed(1)} chord changes a part (at most ${most})`);

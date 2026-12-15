@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f6efe1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#211b17" media="(prefers-color-scheme: dark)">
-<meta name="description" content="A pocket tuner, drummer and rhythm guitar for porch jams. Tune up, count in, play.">
+<meta name="description" content="A pocket tuner, drummer and backing band for porch jams. Tune up, count in, play.">
 <title>Porch · tune up, count in, play</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🥁</text></svg>">
 <style>
@@ -375,7 +375,7 @@
   <section class="panel" id="drum" aria-label="Drummer">
     <div class="mode" id="modeSwitch" role="group" aria-label="What to play">
       <button data-mode="beat" aria-pressed="true">🥁 Just a beat</button>
-      <button data-mode="song" aria-pressed="false">🎸 A whole song</button>
+      <button data-mode="song" aria-pressed="false">🎹 A whole song</button>
     </div>
     <div class="card beat-card">
       <button id="shareBtn" title="Share this beat" aria-label="Share this beat">🔗</button>
@@ -427,9 +427,9 @@
       <label for="volume">Volume</label>
       <input type="range" id="volume" min="0" max="100" value="80">
       <output id="volumeOut">80</output>
-      <label for="guitar" class="song-only">Guitar</label>
-      <input type="range" id="guitar" class="song-only" min="0" max="100" value="70">
-      <output id="guitarOut" class="song-only">70</output>
+      <label for="band" class="song-only">Band</label>
+      <input type="range" id="band" class="song-only" min="0" max="100" value="70">
+      <output id="bandOut" class="song-only">70</output>
       <div class="toggles">
         <button class="toggle" id="countInBtn" aria-pressed="true">Count-in</button>
         <button class="toggle" id="fillsBtn" aria-pressed="true">Fills</button>
@@ -476,7 +476,7 @@ function ensureAudio() {
     ac = new AC({ latencyHint: "interactive" });
     kit = makeKit(ac, ac.destination);
     kit.master.gain.value = volumeToGain(volumeSlider.value);
-    kit.guitar.gain.value = guitarToGain(guitarSlider.value);
+    kit.band.gain.value = bandToGain(bandSlider.value);
     // iOS unlock: play a silent blip inside the gesture
     const silent = ac.createBufferSource();
     silent.buffer = ac.createBuffer(1, 1, ac.sampleRate);
@@ -497,7 +497,7 @@ function audioSession(type) {
 }
 
 function volumeToGain(v) { return Math.pow(v / 100, 1.5) * 1.1; }
-function guitarToGain(v) { return Math.pow(v / 70, 1.5); }       // the guitar against the drums: even at 70
+function bandToGain(v) { return Math.pow(v / 70, 1.5); }         // the band against the drums: even at 70
 
 // The kit is built on whatever context it's given, so the same voices play live
 // and render offline (the tests listen to it that way).
@@ -571,6 +571,11 @@ function makeKit(ctx, dest) {
     if (q) f.Q.value = q;
     return f;
   }
+  function level(v) {
+    const g = ctx.createGain();
+    g.gain.value = v;
+    return g;
+  }
 
   /* --- the voices: (time, velocity, where to). Soft, woody, brushy on purpose. --- */
   const play = {
@@ -616,28 +621,19 @@ function makeKit(ctx, dest) {
   };
 
   // A plucked string (Karplus-Strong): a burst of noise going round a loop exactly one
-  // period long, losing a little each trip. soft: how round the pluck is (a thumb or a
-  // pick); sustain: seconds to fade by 60 dB; picked: pluck it near the bridge.
+  // period long, losing a little each trip. It plays the tuner's reference notes.
   const strings = {};
-  function stringBuffer(freq, soft, seconds, sustain, picked) {
-    const key = freq.toFixed(2) + "/" + soft;
+  function stringBuffer(freq) {
+    const key = freq.toFixed(2);
     if (strings[key]) return strings[key];
     // the loop is a two-tap average (half a sample of delay) plus a fractional
     // delay, so the whole trip is exactly one period and the note is in tune
+    const soft = 0.45, seconds = 2.2, sustain = 2.5;        // a soft thumb, left to ring
     const n = Math.floor(rate * seconds), period = rate / freq, p = Math.floor(period - 0.5), frac = period - 0.5 - p;
     const buf = strings[key] = ctx.createBuffer(1, n, rate);
     const d = buf.getChannelData(0);
     let lp = 0;
     for (let i = 0; i < p + 2; i++) { lp += soft * ((Math.random() * 2 - 1) - lp); d[i] = lp; }
-    if (picked) {
-      // a pick a fifth of the way along the string cancels every fifth overtone,
-      // which is most of what makes a guitar not a harpsichord
-      const q = Math.max(1, Math.round(p / 5));
-      let mean = 0;
-      for (let i = p + 1; i >= q; i--) d[i] -= 0.6 * d[i - q];
-      for (let i = 0; i < p + 2; i++) mean += d[i] / (p + 2);
-      for (let i = 0; i < p + 2; i++) d[i] -= mean;
-    }
     const damp = Math.pow(0.001, period / (rate * sustain)) * 0.5;
     for (let i = p + 2; i < n; i++) {
       const a = d[i - p] * (1 - frac) + d[i - p - 1] * frac;
@@ -649,49 +645,93 @@ function makeKit(ctx, dest) {
     for (let i = 0; i < n; i++) d[i] *= (1 - i / n) / peak;
     return buf;
   }
-
-  // the tuner's reference notes: a soft thumb, left to ring
   function pluck(freq, t) {
     const src = ctx.createBufferSource();
-    src.buffer = stringBuffer(freq, 0.45, 2.2, 2.5);
-    const g = ctx.createGain();
-    g.gain.value = 0.8;
-    src.connect(g).connect(bus);
+    src.buffer = stringBuffer(freq);
+    src.connect(level(0.8)).connect(bus);
     src.start(t);
   }
 
-  // The guitar in a song: the same strings, picked, through a little wooden box.
-  const guitar = ctx.createGain();
-  const box = filter("peaking", 190, 0.9);
-  box.gain.value = 3.5;
-  const top = filter("highshelf", 1400);        // a bare string is much brighter than a guitar
-  top.gain.value = -6;
-  guitar.connect(filter("highpass", 70)).connect(box).connect(top).connect(filter("lowpass", 6500, 0.7)).connect(bus);
-
-  const guitarString = m => stringBuffer(midiToFreq(m), 0.8, 1.8, 2.4 - (m - 40) * 0.03, true);   // low strings ring longer
-  // Several strings (MIDI notes) one after another, the way a hand crosses them.
-  // Returns the hand, which can damp them again before the next chord.
-  function strum(notes, t, { vel = 1, gap = 0.012, out } = {}) {
-    const hand = ctx.createGain();
-    hand.connect(out || guitar);
-    const srcs = notes.map((m, i) => {
-      const src = ctx.createBufferSource();
-      src.buffer = guitarString(m);
-      const g = ctx.createGain();
-      g.gain.value = 0.46 * vel * (0.9 + Math.random() * 0.2);
-      src.connect(g).connect(hand);
-      src.start(t + i * gap);
-      return src;
-    });
-    return {
-      damp(at) {
-        hand.gain.setTargetAtTime(0, at, 0.02);
-        srcs.forEach(src => { try { src.stop(at + 0.2); } catch (e) {} });
-      }
-    };
+  /* --- the band in a song: an electric piano, a bass and a pad, on one fader --- */
+  const band = ctx.createGain();
+  band.connect(bus);
+  // a note is held until `off`, then let go
+  function held(t, off, release) {
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(1, t);
+    g.gain.setTargetAtTime(0, off, release);
+    return g;
   }
 
-  return { play, pluck, strum, string: guitarString, guitar, master, bus };
+  // An electric piano is a hammer hitting a metal tine: a pure, round note, with a
+  // bark of overtones while the hammer lands. Here one sine wave bends the pitch of
+  // another very fast (FM), hard at first and then hardly at all. All of it sways
+  // gently from side to side, the way those pianos do.
+  const keys = ctx.createGain();
+  const sway = ctx.createStereoPanner(), swayer = ctx.createOscillator();
+  swayer.frequency.value = 4.3;
+  swayer.connect(level(0.4)).connect(sway.pan);
+  swayer.start();
+  keys.connect(filter("lowpass", 3400, 0.5)).connect(sway).connect(band);
+  function key(m, t, len, vel, out) {
+    const f = midiToFreq(m), off = t + len, life = len + 0.4;
+    const high = clamp((m - 48) / 36, 0, 1);                 // high notes are purer and die away sooner
+    const o = tone("sine", t, life);
+    o.frequency.value = f;
+    const bark = tone("sine", t, life), depth = ctx.createGain();
+    bark.frequency.value = f;
+    depth.gain.setValueAtTime(f * (0.4 + 1.4 * vel) * (1 - 0.5 * high), t);
+    depth.gain.setTargetAtTime(f * 0.32, t, 0.14);
+    bark.connect(depth).connect(o.frequency);
+    const amp = ctx.createGain();
+    amp.gain.setValueAtTime(0, t);
+    amp.gain.linearRampToValueAtTime(0.15 * vel, t + 0.004);
+    amp.gain.setTargetAtTime(0, t + 0.004, 1.6 - high);
+    o.connect(amp).connect(held(t, off, 0.05)).connect(out || keys);
+  }
+
+  // The bass: a sine wave for the floor, and a sawtooth with its top filtered off,
+  // opening a little on each note, so a phone speaker has something to play.
+  function bass(m, t, len, vel, out) {
+    const f = midiToFreq(m), off = t + len, life = len + 0.3;
+    const amp = ctx.createGain();
+    amp.gain.setValueAtTime(0, t);
+    amp.gain.linearRampToValueAtTime(vel, t + 0.008);
+    amp.gain.setTargetAtTime(vel * 0.55, t + 0.008, 0.3);
+    amp.connect(held(t, off, 0.035)).connect(out || band);
+    const sub = tone("sine", t, life);
+    sub.frequency.value = f;
+    sub.connect(level(0.14)).connect(amp);
+    const saw = tone("sawtooth", t, life), lid = filter("lowpass", f * 5, 1);
+    saw.frequency.value = f;
+    lid.frequency.setValueAtTime(f * 10, t);
+    lid.frequency.setTargetAtTime(f * 5, t, 0.1);
+    saw.connect(filter("highpass", f * 1.6)).connect(lid).connect(level(0.23)).connect(amp);
+  }
+
+  // The pad: two sawtooths a hair apart on every note, one to each side, with the
+  // top filtered off. It fades in and out, so one bar's chord melts into the next.
+  function pad(notes, t, len, vel, out, fade = 0.3) {
+    const off = t + len;
+    [-1, 1].forEach(side => {
+      const amp = ctx.createGain(), pan = ctx.createStereoPanner();
+      pan.pan.value = side * 0.6;
+      amp.gain.setValueAtTime(0, t);
+      amp.gain.linearRampToValueAtTime(0.045 * vel, t + 0.3);
+      amp.gain.setValueAtTime(0.045 * vel, off);
+      amp.gain.linearRampToValueAtTime(0, off + fade);
+      const lid = filter("lowpass", 1000, 0.6);
+      lid.connect(amp).connect(pan).connect(out || band);
+      notes.forEach(m => {
+        const o = tone("sawtooth", t, len + fade + 0.05);
+        o.frequency.value = midiToFreq(m);
+        o.detune.value = side * 6;
+        o.connect(lid);
+      });
+    });
+  }
+
+  return { play, pluck, key, bass, pad, keys, band, master, bus };
 }
 
 const INSTRUMENTS = [
@@ -843,17 +883,17 @@ const SOMEBODY = [
  Cells: 0 = rest, 1 = hit, 2 = accent.
  steps/perBeat define the meter: 16/4 = 4/4 in 16ths, 12/4 = 3/4 in 16ths,
  12/6 = 6/8 counted in two big pulses.
- strums is what the guitar does in a song, for a verse, a chorus and a bridge,
- as step:stroke. b: the chord's bass note, a: the other bass note (its fifth),
- d: strum down, u: a lighter strum back up, D: the whole chord, slowly,
- 1 2 3: pick one string, counting from the highest.
+ comps is what the band does in a song, for a verse, a chorus and a bridge, as
+ step:stroke. The bass: b the chord's root, a its fifth, w a step on the way to
+ the next chord. The keys: K the chord, held, k a short stab at it, 1 2 3 4 one
+ note of it (1 is the top). A > after a stroke plays the next bar's chord early.
 */
 const STYLES = [
   {
     id: "train", name: "Train Beat", meterLabel: "4/4",
     steps: 16, perBeat: 4, tempo: [88, 118], swing: [12, 30],
     strum: "🎸 Flatpick it: boom-chicka boom-chicka. Try G, C and D",
-    strums: ["0:b 4:d 6:u 8:a 12:d 14:u", "0:b 2:u 4:d 6:u 8:a 10:u 12:d 14:u", "0:D 8:a"],
+    comps: ["0:b 0:k 6:K 8:a 14:w", "0:b 6:k 8:a 10:k 14:K>", "0:b 0:K 10:b 12:a"],
     does: ["races the 5:15 freight to the crossing", "rides the rails clear to morning",
       "keeps time for a train that never stops here", "counts boxcars all the way to the caboose",
       "outruns the rain by half a mile"],
@@ -884,7 +924,7 @@ const STYLES = [
     id: "boomchick", name: "Boom-Chick", meterLabel: "4/4",
     steps: 16, perBeat: 4, tempo: [80, 112], swing: [0, 0],
     strum: "🎸 Bass note on the boom, strum on the chick: D _ DU _",
-    strums: ["0:b 4:d 8:a 12:d", "0:b 4:d 6:u 8:a 12:d 14:u", "0:D 8:a"],
+    comps: ["0:b 4:k 8:a 12:k 14:w", "0:b 0:K 6:k 8:a 12:k 14:w", "0:b 0:K 8:a"],
     does: ["walks to town and back, in no hurry", "taps a boot on the bottom step",
       "learns two chords and uses them both", "saws a little wood before supper",
       "sweeps the porch one board at a time"],
@@ -916,7 +956,7 @@ const STYLES = [
     id: "waltz", name: "Front-Porch Waltz", meterLabel: "3/4",
     steps: 12, perBeat: 4, tempo: [84, 132], swing: [0, 0],
     strum: "🎸 One-two-three: bass, chuck, chuck. Lovely with Am and C",
-    strums: ["0:b 4:d 8:d", "0:b 4:d 6:u 8:d 10:u", "0:D"],
+    comps: ["0:b 0:K 6:k", "0:b 6:k 8:w 10:K>", "0:b 0:K"],
     does: ["waltzes with the broom when nobody's looking", "takes three steps around the kitchen",
       "asks the moon for the last dance", "turns slow circles in the yard",
       "sways with the laundry on the line"],
@@ -950,7 +990,7 @@ const STYLES = [
     id: "shuffle", name: "Back-Porch Shuffle", meterLabel: "4/4 swung",
     steps: 16, perBeat: 4, tempo: [78, 112], swing: [52, 66], swingEighths: true,
     strum: "🎸 Lazy swung strums: D _ du D _ du. Try E, A7 and B7",
-    strums: ["0:b 4:d 6:u 8:a 12:d 14:u", "0:D 4:d 6:u 8:a 10:u 12:d 14:u", "0:D 8:a"],
+    comps: ["0:b 4:k 6:K 8:a 14:w", "0:b 6:k 8:a 12:k 14:K>", "0:b 0:K 8:a 14:w"],
     does: ["drags one heel all the way home", "leans on the fence and takes its time",
       "strolls in late and nobody minds", "skips every other puddle",
       "whistles through the gap in the gate"],
@@ -979,7 +1019,7 @@ const STYLES = [
     id: "sixeight", name: "6/8 Lullaby", meterLabel: "6/8",
     steps: 12, perBeat: 6, tempo: [46, 62], swing: [0, 0],
     strum: "🎸 Slow rolling arpeggios, one chord per big pulse. Em is gorgeous",
-    strums: ["0:b 2:3 4:2 6:1 8:2 10:3", "0:b 2:3 4:2 6:d 8:2 10:3", "0:D 6:a"],
+    comps: ["0:b 0:4 2:3 4:2 6:1 8:2 10:3", "0:b 0:K 4:2 6:a 6:1 8:2 10:w", "0:b 0:K 6:1"],
     does: ["rocks the porch swing till the stars come out", "hums the baby down to sleep",
       "rows a slow boat across the pond", "counts fireflies and loses track",
       "watches the lamp burn low"],
@@ -1010,7 +1050,7 @@ const STYLES = [
     id: "hambone", name: "Hambone", meterLabel: "4/4",
     steps: 16, perBeat: 4, tempo: [84, 108], swing: [0, 14],
     strum: "🎸 Shave-and-a-haircut: chuck the muted strings, land on one big E",
-    strums: ["0:b 3:d 6:d 10:u 12:d", "0:D 3:d 6:d 8:u 10:u 12:d 14:u", "0:D 12:a"],
+    comps: ["0:b 0:k 3:k 6:K 10:b 12:a", "0:b 0:k 3:k 6:K 10:k 12:a 12:K 14:w", "0:b 0:K 10:b 12:a"],
     does: ["knocks on every door on the street", "claps for a parade of one",
       "pats out the news on a knee", "answers back from the far side of the creek",
       "rattles the gate until somebody dances"],
@@ -1041,7 +1081,7 @@ const STYLES = [
     id: "porch", name: "Porch Groove", meterLabel: "4/4",
     steps: 16, perBeat: 4, tempo: [84, 106], swing: [8, 24],
     strum: "🎸 The old faithful: D DU UDU. Capo optional",
-    strums: ["0:b 4:d 6:u 10:u 12:d 14:u", "0:D 4:d 6:u 10:u 12:d 14:u", "0:D 8:a"],
+    comps: ["0:b 0:K 6:b 10:k 12:a", "0:b 4:k 6:b 10:k 12:a 14:K>", "0:b 0:K 12:w"],
     does: ["pours the lemonade and pulls up a chair", "sings along without knowing the words",
       "watches the afternoon go by", "nods along from the rocking chair",
       "waves at every passing truck"],
@@ -1077,60 +1117,65 @@ const STYLES = [
 
 /* -------------------------------- the songs -------------------------------- */
 // A song is a beat plus chords: an intro, verses, choruses and a bridge, each
-// eight bars with one chord to a bar. It grows from the same seed as the beat.
+// eight bars long. A chord stays for two bars, or four, or six, so there is room
+// to play over it. The song grows from the same seed as the beat.
 
 const PITCHES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "G♯", "A", "B♭", "B"];
 const KEYS = [
   { id: "G", tonic: 7 }, { id: "C", tonic: 0 }, { id: "D", tonic: 2 }, { id: "A", tonic: 9 }, { id: "E", tonic: 4 },
   { id: "Am", tonic: 9, minor: true }, { id: "Em", tonic: 4, minor: true },
 ];
-// what a number in a progression means: [semitones above the key note, kind of chord]
-const DEGREES = {
-  major: { 1: [0, ""], 2: [2, "m"], 3: [4, "m"], 4: [5, ""], 5: [7, ""], 6: [9, "m"], 7: [10, ""] },
-  minor: { 1: [0, "m"], 3: [3, ""], 4: [5, "m"], 5: [7, "7"], 6: [8, ""], 7: [10, ""] },
+const MAJOR_SCALE = [0, 2, 4, 5, 7, 9, 11];
+// the notes of each kind of chord, in semitones above its root
+const CHORD_TONES = {
+  "": [0, 4, 7], "m": [0, 3, 7], "sus4": [0, 5, 7], "add9": [0, 2, 4, 7],
+  "7": [0, 4, 7, 10], "maj7": [0, 4, 7, 11], "m7": [0, 3, 7, 10],
 };
-const CHORD_TONES = { "": [0, 4, 7], "m": [0, 3, 7], "7": [0, 4, 7, 10] };
 // five notes that sound right over every chord in the key: the soloist's friend
 const PENTATONIC = { major: [0, 2, 4, 7, 9], minor: [0, 3, 5, 7, 10] };
-// The usual suspects. A verse sits at home, a chorus opens on the IV (or the VI
-// in a minor key), a bridge goes somewhere else and ends wanting to come back.
+// Eight bars each; a dot holds the chord before it. A chord is a step of the major
+// scale (b: a semitone lower) and a kind. A verse sits at home, a chorus starts
+// somewhere else, and a bridge somewhere else again, wanting to come back.
 const PROGRESSIONS = {
   major: {
-    verse: ["11411151", "14151451", "11441155", "15641564", "16451645", "14111455", "11411511"],
-    chorus: ["41514155", "44115511", "41564151", "45164511", "15641541", "41414155"],
-    bridge: ["66441155", "64156455", "44112255", "74117455", "36453645"],
+    verse: [
+      "1maj7 . . . 4maj7 . . .", "1 . . . 6m7 . . .", "1maj7 . 4maj7 . 1maj7 . 4maj7 .", "1add9 . . . . . 4maj7 .",
+      "1maj7 . . . 2m7 . . .", "6m7 . . . 4maj7 . . .", "1add9 . . . 4maj7 . 1add9 .",
+    ],
+    chorus: [
+      "4maj7 . . . 1maj7 . . .", "4maj7 . 1 . 4maj7 . 5sus4 .", "2m7 . . . 4maj7 . 5sus4 .", "6m7 . . . 4maj7 . . .",
+      "4maj7 . . . 5sus4 . . .", "2m7 . 5sus4 . 2m7 . 5sus4 .",
+    ],
+    bridge: [
+      "6m7 . . . . . 5sus4 .", "3m7 . . . 4maj7 . . .", "2m7 . . . 5sus4 . . .", "6m7 . . . 2m7 . 5sus4 .",
+      "3m7 . 6m7 . 2m7 . 5sus4 .",
+    ],
   },
   minor: {
-    verse: ["11671171", "17671767", "11411151", "16371637", "17116711"],
-    chorus: ["67116711", "37113765", "63716375", "37613751"],
-    bridge: ["44114455", "66774455", "33776655"],
+    verse: [
+      "1m7 . . . 4m7 . . .", "1m7 . 47 . 1m7 . 47 .", "1m7 . . . b7 . . .", "1m7 . . . . . b6maj7 b7",
+      "1m7 . . . b6maj7 . . .", "1m7 . . . 47 . . .",
+    ],
+    chorus: [
+      "b6maj7 . . . b7 . . .", "b3maj7 . . . b7 . . .", "4m7 . . . b6maj7 . b7 .", "b6maj7 . b7 . b6maj7 . b7 .",
+      "b3maj7 . b7 . 4m7 . . .",
+    ],
+    bridge: ["4m7 . . . 5m7 . . .", "b3maj7 . . . b6maj7 . . .", "5m7 . . . 4m7 . . .", "4m7 . . . b7 . . ."],
   },
 };
 const FORMS = ["VCVCBC", "VVCVCBC", "VCVBCC", "VCVCBVC"];
 
-// Where the fingers go, lowest string first (-1: leave it out). The shapes everybody
-// learns first where there is one, and a barre chord where there isn't.
-const GUITAR = [40, 45, 50, 55, 59, 64];
-const SHAPES = {
-  "G": [3, 2, 0, 0, 0, 3], "C": [-1, 3, 2, 0, 1, 0], "D": [-1, -1, 0, 2, 3, 2], "Dm": [-1, -1, 0, 2, 3, 1],
-  "B7": [-1, 2, 1, 2, 0, 2], "E7": [0, 2, 0, 1, 0, 0],
-};
+// A chord for the band. The bass has its root. The keys play each of its notes
+// wherever it falls in the octave up from the G below middle C, so from one chord
+// to the next the notes they share stay where they are and the rest move a step.
+const KEYS_FROM = 55, BASS_FROM = 33;
 function makeChord(pc, kind) {
-  const name = PITCHES[pc] + kind;
-  let frets = SHAPES[name];
-  if (!frets) {
-    const e = (pc + 8) % 12, a = (pc + 3) % 12;       // the fret where the 6th or the 5th string plays this note
-    frets = e <= a
-      ? [e, e + 2, kind === "7" ? e : e + 2, e + (kind === "m" ? 0 : 1), e, e]             // an E shape, moved up
-      : [-1, a, a + 2, kind === "7" ? a : a + 2, a + (kind === "m" ? 1 : 2), a];           // an A shape, moved up
-  }
-  const notes = frets.map((f, i) => f < 0 ? null : GUITAR[i] + f).filter(m => m != null);
-  const root = notes[0];
-  return {
-    name, pc, kind, notes, root,
-    fifth: root - 5 >= GUITAR[0] ? root - 5 : root + 7,      // the other bass note: the fifth below, if the guitar goes that low
-    tones: CHORD_TONES[kind].map(t => (pc + t) % 12),
-  };
+  const tones = CHORD_TONES[kind].map(t => (pc + t) % 12);
+  const notes = tones.map(t => KEYS_FROM + (t - KEYS_FROM % 12 + 12) % 12).sort((a, b) => a - b);
+  if (notes[1] - notes[0] === 1) notes.push(notes.shift() + 12);     // two notes a semitone apart growl down there
+  if (notes.length < 4) notes.push(notes[0] + 12);                   // three notes want a fourth: the lowest again, on top
+  const root = BASS_FROM + (pc - BASS_FROM % 12 + 12) % 12;
+  return { name: PITCHES[pc] + kind, pc, kind, notes, tones, root, fifth: root + 7 <= BASS_FROM + 12 ? root + 7 : root - 5 };
 }
 
 // keyId: one of KEYS, or nothing to let the seed choose. The same seed in another
@@ -1141,57 +1186,82 @@ function makeSong(seed, keyId) {
   const key = KEYS.find(k => k.id === keyId) || KEYS[Math.floor(r[0] * KEYS.length)];
   const mode = key.minor ? "minor" : "major";
   const bank = PROGRESSIONS[mode];
-  const verse = bank.verse[Math.floor(r[1] * bank.verse.length)];
-  let chorus = bank.chorus[Math.floor(r[2] * bank.chorus.length)];
-  if (chorus.slice(0, 4) === verse.slice(0, 4)) chorus = bank.chorus[0];     // a chorus should sound like a change
-  const bridge = bank.bridge[Math.floor(r[3] * bank.bridge.length)];
+  // a part shouldn't open on the chord another part opens on: it should sound like a change
+  const choose = (list, r, ...others) => {
+    const from = Math.floor(r * list.length), taken = others.map(o => o.split(" ")[0]);
+    for (let n = 0; n < list.length; n++) {
+      const part = list[(from + n) % list.length];
+      if (!taken.includes(part.split(" ")[0])) return part;
+    }
+  };
+  const verse = choose(bank.verse, r[1]);
+  const chorus = choose(bank.chorus, r[2], verse);
+  const bridge = choose(bank.bridge, r[3], verse, chorus);
   const form = FORMS[Math.floor(r[4] * FORMS.length)];
+  const home = verse.split(" ").find(c => c[0] === "1") || "1maj7";
 
   const made = {};
-  const chords = digits => [...digits].map(d => {
-    const [up, kind] = DEGREES[mode][d];
-    const pc = (key.tonic + up) % 12;
-    return made[pc + kind] || (made[pc + kind] = makeChord(pc, kind));
-  });
+  const chords = text => {
+    let chord;
+    return text.split(" ").map(c => {
+      if (c === ".") return chord;
+      const [, flat, step, kind] = c.match(/^(b?)(\d)(.*)$/);
+      const pc = (key.tonic + MAJOR_SCALE[step - 1] - flat.length + 12) % 12;
+      return chord = made[pc + kind] || (made[pc + kind] = makeChord(pc, kind));
+    });
+  };
   const parts = { V: ["verse", "Verse", verse], C: ["chorus", "Chorus", chorus], B: ["bridge", "Bridge", bridge] };
-  const sections = [{ kind: "intro", name: "Intro", label: "Intro", chords: chords(verse.slice(4)) }];
+  const sections = [{ kind: "intro", name: "Intro", label: "Intro", chords: chords(verse).slice(4) }];
   let verses = 0;
   for (const letter of form) {
-    const [kind, name, digits] = parts[letter];
-    sections.push({ kind, name, label: kind === "verse" ? "Verse " + (++verses) : name, chords: chords(digits) });
+    const [kind, name, text] = parts[letter];
+    sections.push({ kind, name, label: kind === "verse" ? "Verse " + (++verses) : name, chords: chords(text) });
   }
-  sections.push({ kind: "end", name: "End", label: "Ending", chords: chords("451") });
+  sections.push({ kind: "end", name: "End", label: "Ending", chords: chords((key.minor ? "4m7" : "4maj7") + " . " + home) });
 
   const bars = [];
   sections.forEach((sec, s) => {
     sec.at = bars.length;
     sec.chords.forEach((chord, i) => bars.push({ s, i, chord }));
   });
+  const scale = PENTATONIC[mode].map(t => (key.tonic + t) % 12);
+  // the bass's last step on the way to each chord: the nearest note of the scale below its root
+  Object.values(made).forEach(chord => {
+    chord.lead = chord.root - [1, 2, 3, 4].find(d => scale.includes((chord.root - d) % 12));
+  });
   return {
-    key, mode, sections, bars,
+    key, mode, sections, bars, scale,
     loopAt: sections[1].at,                          // where "repeat" goes back to: the first verse
     endAt: sections[sections.length - 1].at,
-    scale: PENTATONIC[mode].map(t => (key.tonic + t) % 12),
     keyName: PITCHES[key.tonic] + (key.minor ? " minor" : ""),
   };
 }
 
-// "0:b 4:d 8:a" -> what the guitar does on each step of a bar
-function strumPlan(text, steps) {
-  const plan = new Array(steps).fill("");
-  text.split(" ").forEach(part => { const [at, stroke] = part.split(":"); plan[+at] = stroke; });
+// "0:b 0:K 6:k 8:a" -> what the band does on each step of a bar, and for how many steps
+const LANES = ["baw", "Kk"];                           // the bass plays one note at a time, and so does the keys' chord
+function compPlan(text, steps) {
+  const strokes = text.split(" ").map(part => {
+    const [at, what] = part.split(":");
+    return { at: +at, stroke: what[0], early: what[1] === ">" };
+  });
+  const plan = Array.from({ length: steps }, () => []);
+  strokes.forEach(s => {
+    const lane = LANES.find(l => l.includes(s.stroke)) || "";       // (a single picked note rings for the bar)
+    const gaps = strokes.filter(o => o !== s && lane.includes(o.stroke)).map(o => (o.at - s.at + steps - 1) % steps + 1);
+    plan[s.at].push({ ...s, steps: Math.min(steps, ...gaps) });
+  });
   return plan;
 }
-STYLES.forEach(style => { style.plans = style.strums.map(text => strumPlan(text, style.steps)); });
+STYLES.forEach(style => { style.plans = style.comps.map(text => compPlan(text, style.steps)); });
 // </song>
 
 /* ------------------------------- app state --------------------------------- */
 
 const grid = $("grid"), playBtn = $("playBtn"), newBeatBtn = $("newBeatBtn");
-const tempoSlider = $("tempo"), swingSlider = $("swing"), volumeSlider = $("volume"), guitarSlider = $("guitar");
+const tempoSlider = $("tempo"), swingSlider = $("swing"), volumeSlider = $("volume"), bandSlider = $("band");
 
 // little things worth remembering between visits
-let prefs = { tab: "drum", tuning: "guitar", volume: 80, guitar: 70, countIn: true, fills: true, repeat: false, key: "any", last: "" };
+let prefs = { tab: "drum", tuning: "guitar", volume: 80, band: 70, countIn: true, fills: true, repeat: false, key: "any", last: "" };
 try { Object.assign(prefs, JSON.parse(localStorage.getItem("porch") || "{}")); } catch (e) {}
 function savePrefs() { try { localStorage.setItem("porch", JSON.stringify(prefs)); } catch (e) {} }
 
@@ -1299,7 +1369,7 @@ function updateOutputs() {
   $("tempoOut").textContent = tempoSlider.value;
   $("swingOut").textContent = swingSlider.value + "%";
   $("volumeOut").textContent = volumeSlider.value;
-  $("guitarOut").textContent = guitarSlider.value;
+  $("bandOut").textContent = bandSlider.value;
   if (pattern) $("beatMeta").textContent = pattern.style.name + " · " + pattern.style.meterLabel + " · " + tempoSlider.value + " bpm";
 }
 
@@ -1403,7 +1473,7 @@ let isPlaying = false;
 let step = 0, bar = 0;
 let nextTime = 0;
 let schedulerTimer = null;
-let session = null;          // this run's own volume knobs { drums, guitar }, so Stop can hush notes already booked
+let session = null;          // this run's own volume knobs { drums, keys, band }, so Stop can hush notes already booked
 let drawQueue = [];
 let lastDrawn = null;
 let stats = { steps: 0, late: 0, worstLate: 0 };   // for the tests: did any note get booked after its time?
@@ -1479,60 +1549,47 @@ function swingDelay(step) {
   return step % 2 === 1 ? amt * dur * 0.85 : 0;
 }
 
-// how each part of a song is played: [how hard, which of the style's strums]
-const FEEL = { intro: [0.85, 0], verse: [0.9, 0], chorus: [1.05, 1], bridge: [0.8, 2], end: [1, 1] };
+// how each part of a song is played: [how hard, which of the style's comps, how much pad]
+const FEEL = { intro: [0.85, 0, 0], verse: [0.9, 0, 0], chorus: [1.05, 1, 1], bridge: [0.8, 2, 0.8], end: [1, 1, 1] };
 
-// One stroke of the guitar player's hand.
-//   b  the chord's bass note        a  its other bass note (the "boom" of the next boom-chick)
-//   d  down across the top strings  u  back up across the top three
-//   D  the whole chord, slowly      1 2 3  one string, picked (1 is the highest)
-// k.fretted remembers what is ringing, so the hand can stop a string before playing it again.
-function strumChord(k, chord, stroke, t, vel, out) {
-  const ring = k.fretted || (k.fretted = { picks: {} });
-  const hush = (...hands) => hands.forEach(hand => hand && hand.damp(t));
-  if (ring.chord !== chord) {                                // a new chord: the fingers lift off the old one
-    [ring.bass, ring.strum, ...Object.values(ring.picks)].forEach(hand => hand && hand.damp(t - 0.02));
-    k.fretted = { chord, picks: {} };
-    return strumChord(k, chord, stroke, t, vel, out);
+// What the band plays on one step of a song: the bass and the keys from the
+// style's comp, and under a chorus or a bridge the pad, a bar at a time.
+function comp(k, bar, step, t, out) {
+  const song = pattern.song, chord = song.bars[bar].chord, next = song.bars[nextBar(bar)];
+  const [push, which, pad] = FEEL[song.sections[song.bars[bar].s].kind];
+  const dur = stepDuration(), whole = pattern.steps * dur;
+  if (bar === song.bars.length - 1) {                        // the last chord of the song: rolled, and left to ring
+    if (step) return;
+    k.bass(chord.root, t, whole, push, out.band);
+    chord.notes.forEach((m, i) => k.key(m, t + i * 0.03, whole + 1, push, out.keys));
+    k.pad(chord.notes, t, whole * 0.6, pad, out.band, 1.2);
+    return;
   }
-  const notes = chord.notes;
-  if (stroke === "b" || stroke === "a") {
-    hush(ring.bass);
-    ring.bass = k.strum([stroke === "b" ? chord.root : chord.fifth], t, { vel, out });
-  } else if (stroke > "0" && stroke < "4") {
-    const m = notes[notes.length - stroke];
-    hush(ring.picks[m]);
-    ring.picks[m] = k.strum([m], t, { vel: vel * 0.95, out });
-  } else {
-    hush(ring.strum, ...Object.values(ring.picks));
-    ring.picks = {};
-    if (stroke === "d") ring.strum = k.strum(notes.slice(-4), t, { vel: vel * 0.8, gap: 0.013, out });
-    else if (stroke === "u") ring.strum = k.strum(notes.slice(-3).reverse(), t, { vel: vel * 0.5, gap: 0.009, out });
-    else {
-      hush(ring.bass);
-      ring.bass = null;
-      ring.strum = k.strum(notes, t, { vel, gap: stroke === "E" ? 0.035 : 0.02, out });     // E: the last chord of the song
-    }
-  }
+  if (step === 0 && pad) k.pad(chord.notes, t, whole, pad, out.band);
+  pattern.style.plans[which][step].forEach(({ stroke, early, steps }) => {
+    const c = early && next ? next.chord : chord;
+    const vel = push * (0.92 + Math.random() * 0.16), len = steps * dur;
+    if (stroke === "b") k.bass(c.root, t, len * 0.9, vel, out.band);
+    else if (stroke === "a") k.bass(c.fifth, t, len * 0.9, vel * 0.9, out.band);
+    else if (stroke === "w") k.bass(next && next.chord !== c ? next.chord.lead : c.fifth, t, len * 0.9, vel * 0.85, out.band);
+    else if (stroke === "K") c.notes.forEach((m, i) => k.key(m, t + i * 0.007, len * 0.95, vel * 0.85, out.keys));
+    else if (stroke === "k") c.notes.forEach((m, i) => k.key(m, t + i * 0.004, Math.min(len, dur * 1.3), vel * 0.7, out.keys));
+    else k.key(c.notes[c.notes.length - stroke], t, whole, vel * 0.95, out.keys);
+  });
 }
 
-// out: { drums, guitar } to play through, or nothing for the kit's own
+// out: { drums, keys, band } to play through, or nothing for the kit's own
 function scheduleStep(bar, step, time, k, out = {}) {
   const t = time + swingDelay(step);
   const song = pattern.song;
   const at = song && song.bars[bar];
-  const [push, plan] = at ? FEEL[song.sections[at.s].kind] : [1, 0];
+  const push = at ? FEEL[song.sections[at.s].kind][0] : 1;
   const hits = hitsAt(bar, step);
   hits.forEach(([id, vel]) => {
     const jitter = step === 0 ? 0 : (Math.random() - 0.5) * 0.004;                    // humanize the timing
     k.play[id](t + jitter, vel * push * (0.94 + Math.random() * 0.12), out.drums);    // and the touch
   });
-  if (at) {
-    const last = bar === song.bars.length - 1;
-    const stroke = last ? (step === 0 ? "E" : "") : pattern.style.plans[plan][step];
-    const jitter = step === 0 ? 0 : (Math.random() - 0.5) * 0.006;
-    if (stroke) strumChord(k, at.chord, stroke, t + jitter, push * (0.92 + Math.random() * 0.16), out.guitar);
-  }
+  if (at) comp(k, bar, step, t + (step === 0 ? 0 : (Math.random() - 0.5) * 0.006), out);
   return { bar, step, time: t, ghosts: hits.filter(h => h[2]).map(h => h[0]) };
 }
 
@@ -1600,11 +1657,9 @@ function startPlaying(countIn = prefs.countIn) {
   isPlaying = true;
   step = 0;
   bar = countIn ? -1 : nextBar(-1);
-  session = { drums: ac.createGain(), guitar: ac.createGain() };
-  session.drums.connect(kit.bus);
-  session.guitar.connect(kit.guitar);
-  if (pattern.song) {                                   // make the strings now, not in the middle of a bar
-    pattern.song.bars.forEach(({ chord }) => chord.notes.concat(chord.fifth).forEach(kit.string));
+  session = { drums: ac.createGain(), keys: ac.createGain(), band: ac.createGain() };
+  Object.keys(session).forEach(name => session[name].connect(name === "drums" ? kit.bus : kit[name]));
+  if (pattern.song) {
     showSong(bar, 0);
     showSongCard();
   }
@@ -1622,8 +1677,8 @@ function stopPlaying(ringOut) {
   isPlaying = false;
   clearInterval(schedulerTimer);
   const old = session;
-  if (ringOut !== true) [old.drums, old.guitar].forEach(g => g.gain.setTargetAtTime(0, ac.currentTime, 0.012));
-  setTimeout(() => { old.drums.disconnect(); old.guitar.disconnect(); }, 2500);
+  if (ringOut !== true) Object.values(old).forEach(g => g.gain.setTargetAtTime(0, ac.currentTime, 0.012));
+  setTimeout(() => Object.values(old).forEach(g => g.disconnect()), 2500);
   drawQueue = [];
   drawStep(null);
   drawBars(-9, 0);
@@ -1657,7 +1712,7 @@ function tapTempo() {
 
 /* --------------------------------- song ui --------------------------------- */
 // Where you are in the song, which chord is under you, and the notes that will
-// sound right over it if you'd rather play a tune than strum.
+// sound right over it.
 
 const songCard = $("songCard"), roadmap = $("roadmap"), chart = $("chart"), neck = $("neck");
 let shown = {};              // what the song card says now, so only what changed is redrawn
@@ -1666,7 +1721,7 @@ function buildSong() {
   const song = pattern.song;
   document.querySelectorAll(".song-only").forEach(el => { el.hidden = !song; });
   songCard.hidden = !song;
-  $("bars").hidden = $("strumHint").hidden = !!song;     // the page is strumming now; you get the chords instead
+  $("bars").hidden = $("strumHint").hidden = !!song;     // the band has the chords now; you get to see them instead
   [...$("modeSwitch").children].forEach(b => b.setAttribute("aria-pressed", (b.dataset.mode === "song") === !!song));
   newBeatBtn.lastChild.textContent = song ? " New song" : " New beat";
   const key = prefs.key === "any" ? "any" : pattern.key;
@@ -1737,7 +1792,9 @@ function showSong(bar, step) {
       chart.innerHTML = "";
       // a short part leaves room to show how the next one starts
       const after = song.sections[s + 1], ahead = after && sec.chords.length <= 4 ? after.chords.slice(0, 4) : [];
-      sec.chords.concat(ahead).forEach(c => { chart.appendChild(document.createElement("div")).textContent = c.name; });
+      [sec.chords, ahead].forEach(part => part.forEach((c, n) => {         // a bar that holds the chord before it gets a dot
+        chart.appendChild(document.createElement("div")).textContent = n && c === part[n - 1] ? "·" : c.name;
+      }));
     }
     [...chart.children].forEach((el, n) => {
       el.className = n >= sec.chords.length ? "ahead" : !playing ? "" : n < i ? "done" : n === i ? "now" : "";
@@ -2228,11 +2285,11 @@ volumeSlider.addEventListener("input", () => {
   if (kit) kit.master.gain.setTargetAtTime(volumeToGain(volumeSlider.value), ac.currentTime, 0.02);
 });
 
-guitarSlider.addEventListener("input", () => {
+bandSlider.addEventListener("input", () => {
   updateOutputs();
-  prefs.guitar = Number(guitarSlider.value);
+  prefs.band = Number(bandSlider.value);
   savePrefs();
-  if (kit) kit.guitar.gain.setTargetAtTime(guitarToGain(guitarSlider.value), ac.currentTime, 0.02);
+  if (kit) kit.band.gain.setTargetAtTime(bandToGain(bandSlider.value), ac.currentTime, 0.02);
 });
 $("modeSwitch").addEventListener("click", e => {
   const b = e.target.closest("button");
@@ -2326,7 +2383,7 @@ document.addEventListener("keydown", e => {
 /* ---------------------------------- begin ---------------------------------- */
 
 volumeSlider.value = prefs.volume;
-guitarSlider.value = prefs.guitar;
+bandSlider.value = prefs.band;
 readInk();
 // a beat from a link, or the one you left, or something friendly to start on
 setBeat(decodeBeat(location.hash) || decodeBeat(prefs.last) || makeBeat("boomchick"));

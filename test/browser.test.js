@@ -239,7 +239,7 @@ const LOUDNESS = `(async () => {
       await b.size(390, 844, true);
       await b.open(url);
       const text = sel => b.evaluate(`document.querySelector(${JSON.stringify(sel)}).textContent`);
-      assert(await b.evaluate("document.querySelector('#songCard').hidden && document.querySelector('#guitar').hidden"), "song things showing in a plain beat");
+      assert(await b.evaluate("document.querySelector('#songCard').hidden && document.querySelector('#band').hidden"), "song things showing in a plain beat");
       await b.tap("#modeSwitch [data-mode='song']");
       const song = await b.evaluate(`(() => { const s = porch.beat.song; return s && { key: s.key.id, bars: s.bars.length,
         parts: s.sections.map(x => x.label), first: s.bars[0].chord.name }; })()`);
@@ -258,7 +258,9 @@ const LOUDNESS = `(async () => {
       assert(await b.evaluate("document.querySelector('#chordNext.count b') !== null"), "no count-in showing in a song");
       await sleep(5500);
       assert(await b.evaluate("porch.playing"), "the song didn't start");
-      const now = await b.evaluate(`(() => { const el = document.querySelector('#chart .now'); return el && { chord: el.textContent,
+      const now = await b.evaluate(`(() => { const el = document.querySelector('#chart .now'), cells = [...document.querySelectorAll('#chart div')];
+        // a bar that holds its chord shows a dot: the chord is the last one named
+        return el && { chord: cells.slice(0, cells.indexOf(el) + 1).reverse().find(c => c.textContent !== "·").textContent,
         big: document.querySelector('#chordNow').textContent, where: document.querySelector('#songWhere').textContent,
         lit: document.querySelectorAll('#neck .dot.tone').length, roots: document.querySelectorAll('#neck .dot.root').length,
         inView: document.querySelector('#songCard').getBoundingClientRect().bottom <= innerHeight }; })()`);
@@ -315,19 +317,19 @@ const LOUDNESS = `(async () => {
       assert.strictEqual(await b.evaluate(names), chords, "a reload lost the song");
       assert.strictEqual(await b.evaluate("document.querySelector('#keyChips .selected').textContent"), "D");
 
-      // the whole band, rendered offline: nothing clips, and the guitar sits with the drums
+      // everybody, rendered offline: nothing clips, and the band sits with the drums
       const mix = await b.evaluate(`(async () => {
         const rate = 48000, dur = porch.stepDuration(), steps = porch.beat.steps, song = porch.beat.song;
         const bars = [...Array(12).keys(), song.endAt, song.endAt + 1, song.endAt + 2];
         const out = {};
-        for (const what of ["both", "drums", "guitar"]) {
+        for (const what of ["both", "drums", "band"]) {
           const ctx = new OfflineAudioContext(1, Math.ceil(rate * (dur * steps * bars.length + 2)), rate);
           const kit = porch.makeKit(ctx, ctx.destination);
           kit.master.gain.value = 1.1;
-          if (what === "drums") kit.guitar.gain.value = 0;
+          if (what === "drums") kit.band.gain.value = 0;
           const nowhere = ctx.createGain();
           bars.forEach((bar, n) => { for (let s = 0; s < steps; s++) {
-            porch.scheduleStep(bar, s, 0.05 + (n * steps + s) * dur, kit, what === "guitar" ? { drums: nowhere } : {}); } });
+            porch.scheduleStep(bar, s, 0.05 + (n * steps + s) * dur, kit, what === "band" ? { drums: nowhere } : {}); } });
           const d = (await ctx.startRendering()).getChannelData(0);
           let peak = 0, bad = 0, sum = 0;
           for (const v of d) { if (!isFinite(v)) bad++; peak = Math.max(peak, Math.abs(v)); sum += v * v; }
@@ -335,26 +337,31 @@ const LOUDNESS = `(async () => {
         }
         return out; })()`);
       console.log("  offline:", JSON.stringify(mix));
-      assert.strictEqual(mix.both.bad + mix.drums.bad + mix.guitar.bad, 0);
+      assert.strictEqual(mix.both.bad + mix.drums.bad + mix.band.bad, 0);
       assert(mix.both.peak < 1, "the band clips at full volume (peak " + mix.both.peak + ")");
-      const balance = mix.guitar.rms / mix.drums.rms;      // (the kick's low thump counts for more here than it does to an ear)
-      assert(balance > 0.4 && balance < 1.5, "the guitar and the drums are out of balance: " + balance);
+      const balance = mix.band.rms / mix.drums.rms;        // (held notes weigh more here than hits do, and less to an ear)
+      assert(balance > 0.7 && balance < 2, "the band and the drums are out of balance: " + balance);
 
-      // the guitar's strings are in tune
-      const strings = await b.evaluate(`(async () => {
+      // the keys and the bass are in tune, and every note stops when it's let go
+      const notes = await b.evaluate(`(async () => {
         const out = [];
-        for (const m of [40, 43, 47, 50, 55, 59, 62, 66, 71, 76]) {
-          const ctx = new OfflineAudioContext(1, 48000, 48000);
+        for (const [voice, m] of [["bass", 33], ["bass", 40], ["bass", 45], ["key", 55], ["key", 60], ["key", 66], ["key", 72], ["key", 79]]) {
+          const ctx = new OfflineAudioContext(1, 48000 * 2, 48000);
           const kit = porch.makeKit(ctx, ctx.destination);
           kit.bus.disconnect(); kit.bus.connect(ctx.destination);
-          kit.strum([m], 0);
+          kit[voice](m, 0, 0.6, 1);
           const d = (await ctx.startRendering()).getChannelData(0);
-          const r = porch.detect(d.subarray(4800, 4800 + 8192), 48000, 25, 1400);
-          out.push(r ? 1200 * Math.log2(r.freq / (440 * Math.pow(2, (m - 69) / 12))) : null);
+          const r = porch.detect(d.subarray(9600, 9600 + 8192), 48000, 25, 1400);
+          let after = 0;
+          for (let i = 72000; i < d.length; i++) after = Math.max(after, Math.abs(d[i]));
+          out.push({ cents: r ? 1200 * Math.log2(r.freq / (440 * Math.pow(2, (m - 69) / 12))) : null, after });
         }
         return out; })()`);
-      console.log("  guitar strings, cents off:", strings.map(c => c == null ? "?" : c.toFixed(1)).join(" "));
-      strings.forEach(c => assert(c != null && Math.abs(c) < 3, "a guitar string is out of tune: " + c));
+      console.log("  band notes, cents off:", notes.map(n => n.cents == null ? "?" : n.cents.toFixed(1)).join(" "));
+      notes.forEach(n => {
+        assert(n.cents != null && Math.abs(n.cents) < 3, "the band is out of tune: " + n.cents);
+        assert(n.after < 0.001, "a note is still sounding a second after it was let go: " + n.after);
+      });
 
       // and back to just a beat
       await b.tap("#modeSwitch [data-mode='beat']");
