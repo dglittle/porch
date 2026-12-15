@@ -285,7 +285,17 @@ const LOUDNESS = `(async () => {
       assert(/^Bridge · bar/.test(await text("#songWhere")), "tapping the bridge didn't go there: " + await text("#songWhere"));
       assert(await b.evaluate(`document.querySelector('#roadmap button:nth-child(${bridge})').classList.contains("now")`));
       await sleep(2000);
+      // the grid shows what the drummer makes of the beat here: some of it left out, the rim put in
+      const GRID = `({ note: document.querySelector('#drumNote').textContent, hidden: document.querySelector('#drumNote').hidden,
+        lent: document.querySelectorAll('#grid .cell.lent').length, left: document.querySelectorAll('#grid .cell.left').length })`;
+      const thin = await b.evaluate(GRID);
+      console.log("  bridge drums:", JSON.stringify(thin));
+      assert(/^Bridge · /.test(thin.note) && !thin.hidden, "the grid doesn't say it's the bridge: " + thin.note);
+      assert(thin.lent >= 1 && thin.left >= 2, "the grid isn't showing the bridge's drums");
       await b.shot("phone-song-bridge");
+      await b.evaluate("document.querySelector('#styleChips').scrollIntoView()");
+      await sleep(300);
+      await b.shot("phone-song-drums");
 
       // the ending: three bars, the last chord rings, and it stops by itself
       await b.evaluate("(() => { const t = document.querySelector('#tempo'); t.value = 200; t.dispatchEvent(new Event('input')); })()");
@@ -295,6 +305,8 @@ const LOUDNESS = `(async () => {
       await sleep(4500);
       assert(!(await b.evaluate("porch.playing")), "the song never ended");
       assert(await b.evaluate("document.querySelector('#roadmap button').classList.contains('cue')"), "after the end, Play should start from the top");
+      const written = await b.evaluate(GRID);
+      assert(written.lent + written.left === 0 && /^Verses get/.test(written.note), "stopped, the grid should show the beat as written");
       const stats = await b.evaluate("porch.stats");
       console.log("  song:", JSON.stringify(stats), "peak", loud.toFixed(2));
       assert.strictEqual(stats.late, 0, "notes were booked after their time");
@@ -317,12 +329,30 @@ const LOUDNESS = `(async () => {
       assert.strictEqual(await b.evaluate(names), chords, "a reload lost the song");
       assert.strictEqual(await b.evaluate("document.querySelector('#keyChips .selected').textContent"), "D");
 
+      // the drummer plays the chorus bigger than the verse and the bridge smaller, and the chorus arrives with a shake
+      const played = await b.evaluate(`(() => {
+        const song = porch.beat.song, steps = porch.beat.steps, out = { first: [] };
+        const fake = hits => ({ play: new Proxy({}, { get: (_, id) => () => hits.push(id) }), bass() {}, key() {}, pad() {} });
+        for (const kind of ["verse", "chorus", "bridge"]) {
+          const at = song.sections.find(x => x.kind === kind).at, hits = [];
+          for (let s = 0; s < steps; s++) porch.scheduleStep(at + 1, s, 0, fake(hits));
+          out[kind] = hits.length;
+          if (kind === "chorus") porch.scheduleStep(at, 0, 0, fake(out.first));
+        }
+        return out; })()`);
+      console.log("  hits a bar:", JSON.stringify(played));
+      assert(played.chorus > played.verse && played.verse > played.bridge, "the drums don't change with the song");
+      assert(played.first.includes("tamb"), "the chorus arrives without its tambourine");
+
       // everybody, rendered offline: nothing clips, and the band sits with the drums
       const mix = await b.evaluate(`(async () => {
         const rate = 48000, dur = porch.stepDuration(), steps = porch.beat.steps, song = porch.beat.song;
-        const bars = [...Array(12).keys(), song.endAt, song.endAt + 1, song.endAt + 2];
+        const plain = [...Array(12).keys(), song.endAt, song.endAt + 1, song.endAt + 2];
+        const big = song.sections.filter(x => x.kind === "chorus" || x.kind === "bridge").slice(0, 3)
+          .flatMap(x => x.chords.map((c, i) => x.at + i));
         const out = {};
-        for (const what of ["both", "drums", "band"]) {
+        for (const what of ["both", "drums", "band", "later"]) {
+          const bars = what === "later" ? big : plain;         // later: a chorus and the bridge, where the drummer plays more and less
           const ctx = new OfflineAudioContext(1, Math.ceil(rate * (dur * steps * bars.length + 2)), rate);
           const kit = porch.makeKit(ctx, ctx.destination);
           kit.master.gain.value = 1.1;
@@ -337,8 +367,8 @@ const LOUDNESS = `(async () => {
         }
         return out; })()`);
       console.log("  offline:", JSON.stringify(mix));
-      assert.strictEqual(mix.both.bad + mix.drums.bad + mix.band.bad, 0);
-      assert(mix.both.peak < 1, "the band clips at full volume (peak " + mix.both.peak + ")");
+      assert.strictEqual(mix.both.bad + mix.drums.bad + mix.band.bad + mix.later.bad, 0);
+      assert(mix.both.peak < 1 && mix.later.peak < 1, "the band clips at full volume (peak " + Math.max(mix.both.peak, mix.later.peak) + ")");
       const balance = mix.band.rms / mix.drums.rms;        // (held notes weigh more here than hits do, and less to an ear)
       assert(balance > 0.7 && balance < 2, "the band and the drums are out of balance: " + balance);
 

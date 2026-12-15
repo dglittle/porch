@@ -31,6 +31,7 @@ Or run your own copy: it's one file. Open `index.html` over `https://` or `http:
 
 - The chord being played is written large, with the one coming next and how many bars away it is. Below is the chart for the part you're in (a dot is a bar that holds the chord before it), and a road map of the whole song. Tap a part to start from there.
 - A neck (of whichever instrument the tuner is set to) shows the five notes that fit the whole song. The notes of the current chord light up as it comes round: those are the ones to land on.
+- The drummer changes with the song. The verses get the beat in the grid as written. The chorus gets more: the full snare, a tambourine, one more kick. The bridge gets about half, played on the rim, and its last bar walks back in on the kick. The grid shows what's being played: pale squares are the drummer's additions, rings are hits left out. Whatever you change in the grid, the other parts are made from.
 - Choose the key, or leave it to the dice. The same song in another key keeps its shape.
 - "Go round again" skips the ending and goes back to the first verse, for as long as you want to keep playing.
 - The band has its own volume, and the link carries the song as well as the beat.
@@ -47,6 +48,7 @@ Everything is in [`index.html`](index.html): plain HTML, CSS and JavaScript, wit
 - **The band is made the same way.** An electric-piano note is one sine wave bending the pitch of another (FM), hard while the hammer lands and hardly at all after, and the whole piano sways slowly from side to side. The bass is a sine wave with a filtered sawtooth on top, so a phone speaker has something to play. The pad is pairs of sawtooths a few cents apart, fading in and out. The piano plays each chord's notes wherever they fall in one octave around middle C, so from one chord to the next the notes they share stay put.
 - **A beat is a seed.** The name, story and pattern all grow from one random number, and the whole beat (style, seed, tempo, swing, and the grid as you edited it) fits in the link after the `#`.
 - **A song grows from the same seed.** The seed picks a key, an eight-bar progression each for the verse, chorus and bridge, and an order to play them in. The progressions are short lists of slow ones: seventh and suspended chords that stay for two, four or six bars, 1.4 changes a part on average. Each style has its own bass line and its own rhythm for the piano. Both are busier in the chorus, where the piano sometimes lands on the next chord half a beat early, and held back in the bridge. Before a change the bass steps up to the new chord through a note of the scale. Fills move to the last bar of each part, where a drummer would put them.
+- **The drummer makes each part out of your beat.** There is one grid, and it is the verse. A few rules per style turn it into the other parts: the chorus moves the rim onto the snare, accents the backbeat, and adds a tambourine and one kick; the bridge keeps the kick on the one, a rim note or two, and plain time; the intro leaves the hands out until the verse. So a link still carries one bar, and an edit to it is heard in every part.
 - **Phones first.** Audio starts on your first tap, as phones require; the screen stays awake while you play or tune; the microphone is let go the moment you leave the tuner.
 
 ## Tests
@@ -55,19 +57,21 @@ Node's built-ins only; nothing to install.
 
 ```
 node test/pitch.test.js      # the pitch detector, against 600 notes whose pitch we know
-node test/song.test.js       # 2,800 songs: the right parts, chords that stay a while and fit the key, a band that fits the bar
+node test/song.test.js       # 2,800 songs and 2,100 beats: the right parts, chords that stay a while and fit the key,
+                             # a band that fits the bar, a chorus bigger than its verse and a bridge smaller
 node test/browser.test.js    # the real page in headless Chromium, with a pretend microphone
 ```
 
-The browser test plays notes into a pretend microphone and checks that the tuner names them and gets the cents right, plays the drums and checks that no note was booked late and nothing clips, plays a song (changes its key, jumps to the bridge, lets it end by itself, checks the piano and the bass are in tune), refuses the microphone and checks the page says what to do, and takes phone- and laptop-sized screenshots into `shots/`. It looks for Chromium at `/usr/bin/chromium`; set `CHROMIUM` to point it somewhere else.
+The browser test plays notes into a pretend microphone and checks that the tuner names them and gets the cents right, plays the drums and checks that no note was booked late and nothing clips, plays a song (changes its key, jumps to the bridge, lets it end by itself, checks the drums change with the parts and the piano and the bass are in tune), refuses the microphone and checks the page says what to do, and takes phone- and laptop-sized screenshots into `shots/`. It looks for Chromium at `/usr/bin/chromium`; set `CHROMIUM` to point it somewhere else.
 
 ## Not yet
 
 - **Tested on real phones by ear.** The tests drive desktop Chromium. The code follows the iPhone rules (audio from a tap, the right audio session, resume after an interruption), but nobody has yet checked it against a real guitar on a real porch.
 - **A band mixed by ear.** The tests can measure that the band is in tune, on time and about as loud as the drums. They can't say whether it sounds good. Its tone and levels were set by measurement and still want a listener.
+- **A grid for each part.** The chorus and the bridge are made from the verse by rule. You can't write them yourself.
 - **More kinds of song.** Eight bars to a part, seven keys, one band. No twelve-bar blues, no choice of instruments, no capo, and no way to type in the chords of a song you know.
 - **Other tunings.** Drop D, open G, a capo, or an A other than 440 Hz. "Any note" covers them for now.
-- **Favourites.** There's no list of beats and songs you liked, other than saving their links. And the drum pattern is the same bar in the verse and the chorus; only how hard it's played changes.
+- **Favourites.** There's no list of beats and songs you liked, other than saving their links.
 - **Offline.** It needs a connection to load. After that it needs nothing, but it isn't an installable app with a service worker.
 - **Tuning while the drums play.** They take turns.
 

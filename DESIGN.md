@@ -84,6 +84,8 @@ The first person to play along with the drummer asked for the rest of the band: 
 
 **The band plays like the style.** Each style has three ways of playing: one for verses, a busier one for choruses, and a held chord for the bridge. The train beat puts the piano on the one and the "and" of two, the waltz does the same in three, the shuffle answers on two, the lullaby picks the chord a note at a time, and the hambone plays threes against the four. The whole band plays the chorus a little harder and the bridge a little softer, and fills move from every fourth bar to the last bar of each part.
 
+**The drummer knows where they are.** At first the drums played the same bar all the way through, only harder or softer. Now the verses get the beat as written, the chorus gets more of it (the rim becomes the full snare, a tambourine joins, the kick adds a push, and the first bar arrives with a shake), and the bridge gets about half of it, on the rim, with the kick on every beat of its last bar to walk back in. The intro leaves the hands out, so the snare arrives with the first verse. There is still one grid. The other parts are made from it by a few rules per style, not written separately, for three reasons: a link stays one bar long, an edit carries into every part, and there is one thing to look at. While a song plays, the grid shows the part being played, with the drummer's additions pale and the hits left out as rings.
+
 **Go round again.** A song ends, as songs do. For longer practice a toggle skips the ending and returns to the first verse.
 
 **Keys you'd meet on a porch.** G, C, D, A, E, A minor and E minor: the keys of open chords. Changing key moves the same song, so you can try the same solo somewhere else on the neck.

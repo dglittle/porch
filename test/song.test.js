@@ -1,7 +1,8 @@
 // node test/song.test.js
 // Lifts the beat and song makers out of index.html and checks that every song
 // they can make is a song: the right parts, chords that stay a while and fit the
-// key, and a band whose notes land inside the bar.
+// key, a band whose notes land inside the bar, and a drummer who plays the
+// chorus bigger than the verse and the bridge smaller.
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -9,8 +10,8 @@ const assert = require("assert");
 
 const html = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
 const src = html.split("// <song>")[1].split("// </song>")[0];
-const { STYLES, KEYS, PITCHES, makeSong, makeChord } =
-  new Function(src + "; return { STYLES, KEYS, PITCHES, makeSong, makeChord };")();
+const { STYLES, KEYS, PITCHES, INSTRUMENTS, makeSong, makeChord, makeBeat, drumParts } =
+  new Function(src + "; return { STYLES, KEYS, PITCHES, INSTRUMENTS, makeSong, makeChord, makeBeat, drumParts };")();
 
 const pc = m => ((m % 12) + 12) % 12;
 
@@ -131,5 +132,62 @@ for (const style of STYLES) {
   });
 }
 
+// the drummer makes each part of a song out of the beat as written
+const hits = cells => Object.values(cells).flat().filter(Boolean).length;
+const weight = cells => Object.values(cells).flat().reduce((a, b) => a + b, 0);
+let beats = 0;
+for (const style of STYLES) {
+  for (let seed = 1; seed <= 300; seed++) {
+    const beat = makeBeat(style.id, seed * 104729), written = JSON.stringify(beat.cells);
+    const where = `${style.id}, seed ${seed}`;
+    const parts = drumParts(style, beat.cells, beat.seed);
+    beats++;
+    assert.deepStrictEqual(Object.keys(parts), ["intro", "verse", "chorus", "bridge", "build", "end"]);
+    assert.strictEqual(JSON.stringify(beat.cells), written, where + ": making the parts changed the beat");
+    assert.deepStrictEqual(parts, drumParts(style, beat.cells, beat.seed), where + ": the parts aren't the same twice");
+    assert.strictEqual(parts.verse, beat.cells, where + ": the verse isn't the beat as written");
+    for (const [name, cells] of Object.entries(parts)) {
+      assert.deepStrictEqual(Object.keys(cells), INSTRUMENTS.map(i => i.id), where);
+      Object.values(cells).forEach(row => {
+        assert.strictEqual(row.length, style.steps, `${where}: a ${name} of ${row.length} steps`);
+        assert(row.every(v => v === 0 || v === 1 || v === 2), `${where}: a strange hit in the ${name}`);
+      });
+      assert(cells.kick[0], `${where}: the ${name} has no kick on the one`);
+    }
+    const { intro, verse, chorus, bridge, build } = parts;
+    // the chorus is the verse and more, on the full snare
+    assert(hits(chorus) > hits(verse) && weight(chorus) > weight(verse), where + ": the chorus isn't bigger than the verse");
+    assert(!hits({ stick: chorus.stick }), where + ": the rim in a chorus");
+    INSTRUMENTS.forEach(({ id }) => verse[id].forEach((v, s) => {
+      if (v && id !== "stick") assert(chorus[id][s] >= v, `${where}: the chorus drops the ${id} on step ${s}`);
+      if (v && id === "stick") assert(chorus.brush[s] >= v, `${where}: the chorus drops the rim on step ${s}`);
+    }));
+    assert(hits({ t: chorus.tamb }) > hits({ t: verse.tamb }), where + ": no more tambourine in the chorus");
+    assert.strictEqual(hits({ k: chorus.kick }), hits({ k: verse.kick }) + 1, where + ": no push from the kick in the chorus");
+    // the bridge is less, on the rim
+    assert(hits(bridge) < hits(verse) && weight(bridge) < weight(verse), where + ": the bridge isn't smaller than the verse");
+    assert(!hits({ b: bridge.brush, t: bridge.tamb }), where + ": a snare or a tambourine in the bridge");
+    assert(hits({ s: bridge.stick }) >= 1, where + ": no rim in the bridge");
+    assert.strictEqual(hits({ k: bridge.kick }), 1, where + ": the bridge's kick isn't just the one");
+    assert(!Object.values(bridge).flat().includes(2) || bridge.kick[0] === 2, where);
+    // and it builds on the way out
+    assert.strictEqual(hits({ k: build.kick }), style.steps / style.perBeat, where + ": the build isn't a kick on every beat");
+    assert.deepStrictEqual({ ...build, kick: 0 }, { ...bridge, kick: 0 }, where + ": the build isn't the bridge");
+    // the intro is the verse without the hands
+    assert(!hits({ b: intro.brush, s: intro.stick, t: intro.tamb }), where + ": hands in the intro");
+    assert.deepStrictEqual([intro.kick, intro.hat, intro.shaker], [verse.kick, verse.hat, verse.shaker], where);
+  }
+}
+// a beat with something taken out of it by hand keeps it out
+{
+  const beat = makeBeat("boomchick", 5);
+  beat.cells.kick.fill(0); beat.cells.brush.fill(0); beat.cells.stick.fill(0);
+  const parts = drumParts(beat.style, beat.cells, beat.seed);
+  ["chorus", "bridge", "build"].forEach(name => {
+    assert(!hits({ k: parts[name].kick, b: parts[name].brush, s: parts[name].stick }), "the " + name + " brings back what was rubbed out");
+  });
+}
+
+console.log(`ok: ${beats} beats, each with a chorus bigger than its verse and a bridge smaller`);
 console.log(`ok: ${songs} songs (${seen.size} different), ${shortest} to ${longest} bars, `
   + `${(changesIn / parts).toFixed(1)} chord changes a part (at most ${most})`);

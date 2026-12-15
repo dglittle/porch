@@ -217,6 +217,12 @@
   .cell.now { box-shadow: inset 0 0 0 1.5px var(--ink); }
   .cell.now.on, .cell.now.accent { filter: brightness(1.2); transform: scale(1.08); }
   .cell.ghost { background: var(--sage); }
+  .cell.lent { opacity: 0.5; }
+  .cell.left::after {
+    content: ""; position: absolute; inset: 0; margin: auto; width: 8px; height: 8px; border-radius: 50%;
+    box-shadow: inset 0 0 0 1.5px var(--ink-soft); opacity: 0.55;
+  }
+  .drum-note { color: var(--ink-soft); font-size: 0.88em; text-align: center; margin: 0 6px 8px; }
   .row-muted { opacity: 0.35; }
 
   .knobs { padding: 10px 14px; display: grid; grid-template-columns: auto 1fr auto; gap: 10px 12px; align-items: center; }
@@ -415,6 +421,7 @@
     <div class="chips" id="styleChips"></div>
     <div class="chips song-only" id="keyChips"></div>
 
+    <div class="drum-note song-only" id="drumNote"></div>
     <div class="card grid" id="grid"></div>
 
     <div class="card knobs">
@@ -438,7 +445,8 @@
     </div>
 
     <p class="hint">
-      <span class="song-only">Tap a part of the song to start from there.<br></span>
+      <span class="song-only">Tap a part of the song to start from there.<br>
+        The drummer changes the beat for each part: pale squares are added, rings are left out.<br></span>
       Tap squares to add hits, twice for an accent; drag to paint. Tap an instrument to hush it.
       <span class="keys"><br><b>Space</b> plays and stops · <b>N</b> rolls a new beat · <b>T</b> starts the tuner · <b>←/→</b> nudge the tempo</span>
     </p>
@@ -633,7 +641,11 @@ function makeKit(ctx, dest) {
     const buf = strings[key] = ctx.createBuffer(1, n, rate);
     const d = buf.getChannelData(0);
     let lp = 0;
-    for (let i = 0; i < p + 2; i++) { lp += soft * ((Math.random() * 2 - 1) - lp); d[i] = lp; }
+    // (noise alone now and then has almost no fundamental in it, and the note sounds an octave up: so a little is put in)
+    for (let i = 0; i < p + 2; i++) {
+      lp += soft * ((Math.random() * 2 - 1) - lp);
+      d[i] = lp + 0.25 * Math.sin(2 * Math.PI * i / period);
+    }
     const damp = Math.pow(0.001, period / (rate * sustain)) * 0.5;
     for (let i = p + 2; i < n; i++) {
       const a = d[i - p] * (1 - frac) + d[i - p - 1] * frac;
@@ -733,15 +745,6 @@ function makeKit(ctx, dest) {
 
   return { play, pluck, key, bass, pad, keys, band, master, bus };
 }
-
-const INSTRUMENTS = [
-  { id: "kick",   name: "Kick",        icon: "🪘" },
-  { id: "brush",  name: "Brush Snare", icon: "🧹" },
-  { id: "stick",  name: "Cross-Stick", icon: "🥢" },
-  { id: "hat",    name: "Hi-Hat",      icon: "🎩" },
-  { id: "shaker", name: "Shaker",      icon: "🌾" },
-  { id: "tamb",   name: "Tambourine",  icon: "🔔" },
-];
 
 /* ---------------------------------- pitch ---------------------------------- */
 // (test/pitch.test.js lifts everything between the two pitch markers into Node)
@@ -860,6 +863,15 @@ function chance(p) { return rng() < p; }
 function pick(arr) { return arr[Math.floor(rng() * arr.length)]; }
 function randInt(lo, hi) { return lo + Math.floor(rng() * (hi - lo + 1)); }
 
+const INSTRUMENTS = [
+  { id: "kick",   name: "Kick",        icon: "🪘" },
+  { id: "brush",  name: "Brush Snare", icon: "🧹" },
+  { id: "stick",  name: "Cross-Stick", icon: "🥢" },
+  { id: "hat",    name: "Hi-Hat",      icon: "🎩" },
+  { id: "shaker", name: "Shaker",      icon: "🌾" },
+  { id: "tamb",   name: "Tambourine",  icon: "🔔" },
+];
+
 const ADJECTIVES = [
   "Dusty", "Amber", "Rambling", "Lazy", "Crooked", "Golden", "Whistling",
   "Muddy", "Rusty", "Wandering", "Sleepy", "Bramble", "Clover", "Maple",
@@ -887,6 +899,9 @@ const SOMEBODY = [
  step:stroke. The bass: b the chord's root, a its fifth, w a step on the way to
  the next chord. The keys: K the chord, held, k a short stab at it, 1 2 3 4 one
  note of it (1 is the top). A > after a stroke plays the next bar's chord early.
+ drums is how the drummer changes the beat for the other parts of a song (see
+ drumParts): the steps of the backbeat, where a tambourine can join, where the
+ kick can push, and where the rim plays in the bridge.
 */
 const STYLES = [
   {
@@ -894,6 +909,7 @@ const STYLES = [
     steps: 16, perBeat: 4, tempo: [88, 118], swing: [12, 30],
     strum: "🎸 Flatpick it: boom-chicka boom-chicka. Try G, C and D",
     comps: ["0:b 0:k 6:K 8:a 14:w", "0:b 6:k 8:a 10:k 14:K>", "0:b 0:K 10:b 12:a"],
+    drums: { back: [], tamb: [[4, 12], [2, 6, 10, 14]], push: [14, 10], rim: [4, 12] },
     does: ["races the 5:15 freight to the crossing", "rides the rails clear to morning",
       "keeps time for a train that never stops here", "counts boxcars all the way to the caboose",
       "outruns the rain by half a mile"],
@@ -925,6 +941,7 @@ const STYLES = [
     steps: 16, perBeat: 4, tempo: [80, 112], swing: [0, 0],
     strum: "🎸 Bass note on the boom, strum on the chick: D _ DU _",
     comps: ["0:b 4:k 8:a 12:k 14:w", "0:b 0:K 6:k 8:a 12:k 14:w", "0:b 0:K 8:a"],
+    drums: { back: [4, 12], tamb: [[4, 12], [2, 6, 10, 14]], push: [10, 14], rim: [8] },
     does: ["walks to town and back, in no hurry", "taps a boot on the bottom step",
       "learns two chords and uses them both", "saws a little wood before supper",
       "sweeps the porch one board at a time"],
@@ -957,6 +974,7 @@ const STYLES = [
     steps: 12, perBeat: 4, tempo: [84, 132], swing: [0, 0],
     strum: "🎸 One-two-three: bass, chuck, chuck. Lovely with Am and C",
     comps: ["0:b 0:K 6:k", "0:b 6:k 8:w 10:K>", "0:b 0:K"],
+    drums: { back: [4], tamb: [[8], [4, 8]], push: [10], rim: [8] },
     does: ["waltzes with the broom when nobody's looking", "takes three steps around the kitchen",
       "asks the moon for the last dance", "turns slow circles in the yard",
       "sways with the laundry on the line"],
@@ -991,6 +1009,7 @@ const STYLES = [
     steps: 16, perBeat: 4, tempo: [78, 112], swing: [52, 66], swingEighths: true,
     strum: "🎸 Lazy swung strums: D _ du D _ du. Try E, A7 and B7",
     comps: ["0:b 4:k 6:K 8:a 14:w", "0:b 6:k 8:a 12:k 14:K>", "0:b 0:K 8:a 14:w"],
+    drums: { back: [4, 12], tamb: [[4, 12], [2, 6, 10, 14]], push: [14, 6], rim: [8] },
     does: ["drags one heel all the way home", "leans on the fence and takes its time",
       "strolls in late and nobody minds", "skips every other puddle",
       "whistles through the gap in the gate"],
@@ -1020,6 +1039,7 @@ const STYLES = [
     steps: 12, perBeat: 6, tempo: [46, 62], swing: [0, 0],
     strum: "🎸 Slow rolling arpeggios, one chord per big pulse. Em is gorgeous",
     comps: ["0:b 0:4 2:3 4:2 6:1 8:2 10:3", "0:b 0:K 4:2 6:a 6:1 8:2 10:w", "0:b 0:K 6:1"],
+    drums: { back: [6], tamb: [[4, 10], [6]], push: [10, 4], rim: [6], thin: [0, 4, 6, 10] },
     does: ["rocks the porch swing till the stars come out", "hums the baby down to sleep",
       "rows a slow boat across the pond", "counts fireflies and loses track",
       "watches the lamp burn low"],
@@ -1051,6 +1071,7 @@ const STYLES = [
     steps: 16, perBeat: 4, tempo: [84, 108], swing: [0, 14],
     strum: "🎸 Shave-and-a-haircut: chuck the muted strings, land on one big E",
     comps: ["0:b 0:k 3:k 6:K 10:b 12:a", "0:b 0:k 3:k 6:K 10:k 12:a 12:K 14:w", "0:b 0:K 10:b 12:a"],
+    drums: { back: [], tamb: [[4, 12], [2, 6, 10, 14]], push: [12, 10], rim: [0, 3, 6] },
     does: ["knocks on every door on the street", "claps for a parade of one",
       "pats out the news on a knee", "answers back from the far side of the creek",
       "rattles the gate until somebody dances"],
@@ -1082,6 +1103,7 @@ const STYLES = [
     steps: 16, perBeat: 4, tempo: [84, 106], swing: [8, 24],
     strum: "🎸 The old faithful: D DU UDU. Capo optional",
     comps: ["0:b 0:K 6:b 10:k 12:a", "0:b 4:k 6:b 10:k 12:a 14:K>", "0:b 0:K 12:w"],
+    drums: { back: [4, 12], tamb: [[4, 12], [2, 6, 10, 14]], push: [10, 14], rim: [8] },
     does: ["pours the lemonade and pulls up a chair", "sings along without knowing the words",
       "watches the afternoon go by", "nods along from the rocking chair",
       "waves at every passing truck"],
@@ -1114,6 +1136,23 @@ const STYLES = [
     }
   },
 ];
+
+function makeBeat(styleId, seed) {
+  const style = STYLES.find(s => s.id === styleId) || STYLES[Math.floor(Math.random() * STYLES.length)];
+  if (seed == null) seed = Math.floor(Math.random() * 0xFFFFFFF);
+  rng = seeded(seed);
+  const title = pick(ADJECTIVES) + " " + pick(NOUNS);
+  const story = "in which " + pick(SOMEBODY) + " " + pick(style.does) + ".";
+  const cells = {};
+  INSTRUMENTS.forEach(inst => { cells[inst.id] = emptyRow(style.steps); });
+  Object.assign(cells, style.build(style.steps));
+  const beat = {
+    style, seed, title, story, cells, steps: style.steps, perBeat: style.perBeat,
+    tempo: randInt(style.tempo[0], style.tempo[1]), swing: randInt(style.swing[0], style.swing[1]),
+  };
+  rng = Math.random;
+  return beat;
+}
 
 /* -------------------------------- the songs -------------------------------- */
 // A song is a beat plus chords: an intro, verses, choruses and a bridge, each
@@ -1253,6 +1292,45 @@ function compPlan(text, steps) {
   return plan;
 }
 STYLES.forEach(style => { style.plans = style.comps.map(text => compPlan(text, style.steps)); });
+
+/*
+ The drummer plays the grid as written in the verses, and makes the other parts
+ of a song out of it, so whatever you change in the grid goes with them.
+ intro   the kick and whoever keeps time; the hands wait for the verse
+ chorus  the rim becomes the full snare and the backbeat is hit harder, a
+         tambourine joins, and the kick adds one push
+ bridge  half as much: the kick on the one, the snare only on the rim, whoever
+         keeps time playing it plain
+ build   the last bar of the bridge: the kick on every beat, walking back in
+*/
+function drumParts(style, cells, seed) {
+  const d = style.drums, rest = () => emptyRow(style.steps);
+  const copy = from => { const p = {}; Object.keys(from).forEach(id => { p[id] = from[id].slice(); }); return p; };
+  const hands = cells.brush.map((v, s) => Math.max(v, cells.stick[s]));
+  const kicks = cells.kick.some(Boolean);
+
+  const intro = copy(cells);
+  intro.brush = rest(); intro.stick = rest(); intro.tamb = rest();
+
+  const chorus = copy(cells);
+  chorus.brush = hands.map((v, s) => v && d.back.includes(s) ? 2 : v);
+  chorus.stick = rest();
+  (d.tamb.find(at => at.some(s => !cells.tamb[s])) || []).forEach(s => { chorus.tamb[s] = chorus.tamb[s] || 1; });
+  const pushes = d.push.filter(s => !cells.kick[s]);
+  if (kicks && pushes.length) chorus.kick[pushes[Math.floor(seeded((seed ^ 0xd7) >>> 0)() * pushes.length)]] = 1;
+
+  const bridge = copy(cells);
+  bridge.brush = rest(); bridge.tamb = rest();
+  bridge.stick = rest().map((v, s) => hands.some(Boolean) && d.rim.includes(s) ? 1 : 0);
+  bridge.kick = cells.kick.map((v, s) => s ? 0 : v);
+  ["hat", "shaker"].forEach(id => {
+    bridge[id] = cells[id].map((v, s) => v && (d.thin ? d.thin.includes(s) : s % 2 === 0) ? 1 : 0);
+  });
+
+  const build = copy(bridge);
+  if (kicks) build.kick = bridge.kick.map((v, s) => v || (s % style.perBeat === 0 ? 1 : 0));
+  return { intro, verse: cells, chorus, bridge, build, end: chorus };
+}
 // </song>
 
 /* ------------------------------- app state --------------------------------- */
@@ -1265,7 +1343,7 @@ let prefs = { tab: "drum", tuning: "guitar", volume: 80, band: 70, countIn: true
 try { Object.assign(prefs, JSON.parse(localStorage.getItem("porch") || "{}")); } catch (e) {}
 function savePrefs() { try { localStorage.setItem("porch", JSON.stringify(prefs)); } catch (e) {} }
 
-let pattern = null;          // { style, seed, title, story, steps, perBeat, cells: {instId: [..]}, key, song }
+let pattern = null;          // { style, seed, title, story, steps, perBeat, cells: {instId: [..]}, key, song, parts }
 let cue = 0;                 // the part of the song Play starts from
 let muted = {};
 let cellEls = [];            // [instIdx][step] -> element
@@ -1273,23 +1351,6 @@ let rulerEls = [];
 let selectedStyleId = "surprise";
 
 /* ------------------------------- generation -------------------------------- */
-
-function makeBeat(styleId, seed) {
-  const style = STYLES.find(s => s.id === styleId) || STYLES[Math.floor(Math.random() * STYLES.length)];
-  if (seed == null) seed = Math.floor(Math.random() * 0xFFFFFFF);
-  rng = seeded(seed);
-  const title = pick(ADJECTIVES) + " " + pick(NOUNS);
-  const story = "in which " + pick(SOMEBODY) + " " + pick(style.does) + ".";
-  const cells = {};
-  INSTRUMENTS.forEach(inst => { cells[inst.id] = emptyRow(style.steps); });
-  Object.assign(cells, style.build(style.steps));
-  const beat = {
-    style, seed, title, story, cells, steps: style.steps, perBeat: style.perBeat,
-    tempo: randInt(style.tempo[0], style.tempo[1]), swing: randInt(style.swing[0], style.swing[1]),
-  };
-  rng = Math.random;
-  return beat;
-}
 
 // A beat fits in a link: style.seed.tempo.swing.rows (each row is a base-3 number, in base 36).
 // The seed brings back the name and the story; the rows carry whatever you changed by hand.
@@ -1413,16 +1474,40 @@ function buildGrid() {
       cell.dataset.i = idx;
       cell.dataset.s = s;
       if (s % pattern.perBeat === 0 && s !== 0) cell.classList.add("beat-start");
-      showCell(cell, pattern.cells[inst.id][s]);
       grid.appendChild(cell);
       cellEls[idx].push(cell);
     }
   });
+  paintGrid("");
 }
 
-function showCell(cell, val) {
+// own: what the beat as written has in this square, where the drummer is playing something else
+function showCell(cell, val, own = val) {
   cell.classList.toggle("on", val === 1);
   cell.classList.toggle("accent", val === 2);
+  cell.classList.toggle("lent", !!val && !own);       // the drummer's, for this part of the song
+  cell.classList.toggle("left", !val && !!own);       // yours, left out of this part
+}
+
+// In a song the grid shows the drums of the part you're hearing, and says what
+// the drummer is doing with the beat. Stopped, it shows the beat as written.
+const DRUM_NOTES = {
+  "": "Verses get the beat as written. The chorus gets more, the bridge less.",
+  intro: "Intro · the kick and the time; the hands wait for the verse",
+  verse: "Verse · the beat as written",
+  chorus: "Chorus · the full snare, a tambourine, one more kick",
+  bridge: "Bridge · half as much, and on the rim",
+  build: "Bridge · the kick walks back in",
+  end: "Ending · as the chorus",
+};
+let gridPart = "";
+function paintGrid(part = gridPart) {
+  gridPart = part;
+  const cells = drumPart(part);
+  INSTRUMENTS.forEach((inst, idx) => {
+    cellEls[idx].forEach((cell, s) => showCell(cell, cells[inst.id][s], pattern.cells[inst.id][s]));
+  });
+  $("drumNote").textContent = DRUM_NOTES[part];
 }
 
 // Tap a square to step it rest -> hit -> accent -> rest; drag on to paint the same
@@ -1433,7 +1518,8 @@ function strokeTo(cell) {
   const inst = INSTRUMENTS[cell.dataset.i], s = +cell.dataset.s;
   stroke.old.set(cell, pattern.cells[inst.id][s]);
   pattern.cells[inst.id][s] = stroke.value;
-  showCell(cell, stroke.value);
+  pattern.parts = null;
+  paintGrid();
   if (stroke.value && !isPlaying && cell === stroke.first) {
     kit.play[inst.id](ac.currentTime + 0.005, stroke.value === 2 ? 1.15 : 0.8);
   }
@@ -1455,10 +1541,11 @@ grid.addEventListener("pointermove", e => {
 function endStroke(e, keep) {
   if (!stroke || e.pointerId !== stroke.id) return;
   if (keep) { ensureAudio(); strokeTo(stroke.first); }   // (a finger lifting counts as a gesture on iOS; one landing doesn't)
-  else stroke.old.forEach((val, cell) => {
-    pattern.cells[INSTRUMENTS[cell.dataset.i].id][+cell.dataset.s] = val;
-    showCell(cell, val);
-  });
+  else {
+    stroke.old.forEach((val, cell) => { pattern.cells[INSTRUMENTS[cell.dataset.i].id][+cell.dataset.s] = val; });
+    pattern.parts = null;
+    paintGrid();
+  }
   stroke = null;
   remember();
 }
@@ -1510,6 +1597,20 @@ function fillsIn(bar) {
   return !!next && (next.s !== song.bars[bar].s || nextBar(bar) === song.bars.length - 1);
 }
 
+// Which of the drummer's versions of the beat a bar gets ("" is the beat as written,
+// which is all there is outside a song), and the bar of drums that is.
+function partAt(bar) {
+  const song = pattern.song, at = song && song.bars[bar];
+  if (!at) return "";
+  const sec = song.sections[at.s];
+  return sec.kind === "bridge" && at.i === sec.chords.length - 1 ? "build" : sec.kind;
+}
+function drumPart(part) {
+  if (!part) return pattern.cells;
+  if (!pattern.parts) pattern.parts = drumParts(pattern.style, pattern.cells, pattern.seed);
+  return pattern.parts[part];
+}
+
 // what sounds on this step: [[instrument id, velocity], ...]
 function hitsAt(bar, step) {
   const out = [];
@@ -1532,8 +1633,12 @@ function hitsAt(bar, step) {
       if (at === step - (pattern.steps - FILL_LEN) && !muted[id]) out.push([id, vel, true]);
     });
   }
+  const part = partAt(bar), cells = drumPart(part);
+  // a chorus arrives with a shake of the tambourine
+  const arriving = step === 0 && (part === "chorus" || part === "end") && pattern.song.bars[bar].i === 0;
+  if (arriving && !cells.tamb[0] && !muted.tamb) out.push(["tamb", 1.05, true]);
   INSTRUMENTS.forEach(inst => {
-    const val = pattern.cells[inst.id][step];
+    const val = cells[inst.id][step];
     if (!val || muted[inst.id]) return;
     if (filling && inst.id !== "kick" && inst.id !== "shaker") return;   // the fill takes over the hands
     out.push([inst.id, val === 2 ? 1.15 : 0.8]);
@@ -1631,6 +1736,8 @@ function drawStep(ev) {
     if (rulerEls[lastDrawn.step]) rulerEls[lastDrawn.step].classList.remove("now");
   }
   lastDrawn = ev;
+  const part = ev ? partAt(ev.bar) : "";
+  if (part !== gridPart) paintGrid(part);
   if (!ev) return;
   if (rulerEls[ev.step]) rulerEls[ev.step].classList.add("now");
   if (ev.bar >= 0) cellEls.forEach(row => row[ev.step] && row[ev.step].classList.add("now"));
@@ -2401,7 +2508,7 @@ window.porch = {
   get kit() { return kit; },
   get beat() { return pattern; },
   get bar() { return bar; },
-  makeKit, scheduleStep, nextBar, stepDuration, decodeBeat, encodeBeat, detect,
+  makeKit, scheduleStep, nextBar, stepDuration, decodeBeat, encodeBeat, detect, drumParts, partAt,
 };
 </script>
 </body>
